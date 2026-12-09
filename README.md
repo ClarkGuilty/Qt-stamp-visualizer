@@ -32,21 +32,21 @@ where you left off the next time you open it.
 
 ![The 1-by-1 viewer on a lens candidate in the Abell 2390 field: VIS and two colour composites, graded Lens with the subclass Arc, both buttons lit.](docs/img/single_viewer.png)
 
-Nothing is tied to a particular survey. Any subdirectory of your data path counts as a
-band, any three FITS bands can be combined into an RGB composite, and the 1-by-1 viewer
-lets you arrange its panels in up to three rows. Each file is read as what it is, so one
-dataset can mix FITS (plain, gzipped or fpacked) with PNG or JPG, and no band has
-to hold every object: whatever an object has is shown, and the rest reads *no data*.
-Multi-extension FITS (one file per object, with the bands stored as named extensions)
-works too. The classification scheme is yours as well: major classes and subclasses,
-each bound to whichever key you choose.
+## Features
 
-While you classify in the 1-by-1 viewer, Legacy Survey and PanSTARRS cutouts of the same
-object can sit next to your own images, optionally downloaded ahead of time for the next
-object, and ESASky, ds9 and the survey websites are a click away. Settings, presets and
-download caches are kept in the directory you work from rather than in a hidden per-user
-location, and a folder holding both the data and its classifications can be copied
-elsewhere and resumed there.
+- Bands: each subdirectory of the data path is a band.
+- RGB composites from any three FITS bands, computed on the fly.
+- 1-by-1 viewer panels in up to three rows.
+- Input formats: FITS (plain, gzipped or fpacked), PNG and JPG, mixed within one
+  dataset if needed.
+- Multi-extension FITS: one file per object, bands stored as named extensions.
+- Incomplete data: an object missing from a band is shown as *no data* there.
+- Classification scheme: user-defined major classes and subclasses, each bound to a key.
+- External cutouts in the 1-by-1 viewer: Legacy Survey and PanSTARRS, shown beside the
+  stamps, optionally prefetched for the next object.
+- Opens the current object in ESASky, ds9 or the survey websites.
+- Portable sessions: a folder holding the data and its classifications can be moved and
+  resumed elsewhere.
 
 ## Install
 
@@ -99,17 +99,24 @@ my_stamps/
 └── H/
 ```
 
-Then open the lobby with `qtstamp-lobby`, point it at that directory, choose an output
-directory for the stamps you will select (or tick *Use a temporary folder*), give the
-session a name, and press **Run**. That is the whole setup. The lobby scans the directory and offers
-the bands it finds, so you pick the main band, the colour bands and the RGB composites from
-lists instead of typing them. The classification scheme is edited in a table, and the
-shipped presets for Euclid, Legacy Survey and PanSTARRS fill in a whole setup in one
-click. In the default run mode the lobby opens the mosaic first, and when you close it,
-it gathers the stamps you marked into the output directory and opens them in the 1-by-1
-viewer, so a full session needs no command line at all. Everything you set is remembered
-the next time you start the lobby from the same directory, and each session keeps its own
-classification scheme, which the **Recent sessions** list brings back when you return to it.
+Then:
+
+1. Open the lobby with `qtstamp-lobby`.
+2. Point it at that directory.
+3. Choose an output directory for the stamps you will select, or tick *Use a temporary
+   folder*.
+4. Give the session a name and press **Run**.
+
+The lobby:
+
+- scans the data directory and lists the bands it finds, for choosing the main band,
+  colour bands and RGB composites;
+- edits the 1-by-1 classification scheme as a table;
+- ships presets for Euclid, Legacy Survey and PanSTARRS;
+- in the default (chained) run mode, opens the mosaic, extracts the marked stamps into
+  the output directory when the mosaic closes, and opens them in the 1-by-1 viewer;
+- remembers its settings per starting directory;
+- keeps a classification scheme per session, reopened from **Recent sessions**.
 
 ![The lobby with the shipped Euclid ERO preset: bands and RGB composites, mosaic and extraction options, the session, and a classification scheme with Arc and Ring as subclasses of Lens.](docs/img/lobby.png)
 
@@ -155,9 +162,10 @@ installed checkout writes a small set of fake stamps and prints the commands to 
 | Mosaic | | 1-by-1 | |
 | --- | --- | --- | --- |
 | *click* | mark as lens candidate, or clear | *1*–*5* | grade A, B, C, X, I (the default scheme) |
-| *shift+click*, *ctrl+click* (macOS: *cmd+click*) | mark as interesting | *PgDn* / *j* | next object |
+| *shift+click* / *ctrl+click* (macOS: *cmd+click*) | mark as interesting | *PgDn* / *j* | next object |
 | *f* / *j* | next page | *PgUp* / *k* | previous object |
-| *d* / *k* | previous page | *c*, *ctrl+c* | copy the file name, the coordinates |
+| *d* / *k* | previous page | *c* | copy the file name |
+| | | *ctrl+c* | copy the coordinates |
 
 ## Documentation
 
