@@ -72,7 +72,7 @@ SESSION_CONFIG_KEYS = ('scheme_rows', 'main_band', 'color_bands', 'rgb_composite
 # the scheme, band setup, mosaic layout and run options -- portable between
 # datasets. Where data is read from and written to, and which session this is,
 # stay local. `dock_state` is window layout.
-PRESET_LOCAL_KEYS = frozenset({'data_path', 'output_path', 'classifications_path',
+PRESET_LOCAL_KEYS = frozenset({'data_path', 'output_path', 'output_temp', 'classifications_path',
                                'session_name', 'seed_enabled', 'seed_value', 'dock_state'})
 PRESET_BAND_KEYS = ('main_band', 'color_bands', 'rgb_composites')
 # The local keys a preset may carry after all, when "Save as..." is told to
@@ -81,7 +81,7 @@ PRESET_BAND_KEYS = ('main_band', 'color_bands', 'rgb_composites')
 # item 16 still carries `seed_value` and the paths, and those stay ignored.
 # Session name and dock state are never included.
 PRESET_OPTIONAL_GROUPS = {
-    'paths': ('data_path', 'output_path', 'classifications_path'),
+    'paths': ('data_path', 'output_path', 'output_temp', 'classifications_path'),
     'seed': ('seed_enabled', 'seed_value'),
 }
 PRESET_SAVE_OPTIONS = (('paths', "Include paths (data, output, classifications)"),
@@ -145,6 +145,9 @@ DEFAULT_SCHEME_ROWS = [
 DEFAULT_CONFIG = {
     'data_path': '',
     'output_path': '',
+    # Chained mode extracts into paths.temp_output_dir instead, deleted when the
+    # 1-by-1 viewer launched on it exits.
+    'output_temp': False,
     'classifications_path': '',
     'session_name': '',
     'seed_enabled': False,
@@ -623,6 +626,9 @@ class LobbyWindow(QtWidgets.QMainWindow):
         self._launched_process = None
         self.stage1_proc = None
         self._stage1_extraction_context = None
+        # Temporary output folder -> how many 1-by-1 viewers launched on it are
+        # still open; it is deleted when that drops to zero.
+        self._temp_output_users = {}
         self.available_bands = []
         self.fits_bands = []
         self.mef = False
@@ -879,6 +885,19 @@ class LobbyWindow(QtWidgets.QMainWindow):
         out_row.addWidget(self.output_path_edit)
         out_row.addWidget(self.output_browse_btn)
         form.addRow("Output path:", out_row)
+
+        self.output_temp_cb = QCheckBox(
+            f"Use a temporary folder instead (in {paths.temp_output_root()})")
+        self.output_temp_cb.setToolTip(
+            "Chained mode extracts the positives into a folder of their own under the "
+            "system temp dir, emptied before each extraction and deleted when the "
+            "1-by-1 viewer closes. One folder per session (data path, name, seed), so "
+            "the viewer resumes where it left off. After a crash, the OS clears it: "
+            "/tmp is emptied at reboot on most Linux systems.\n"
+            "Copying files instead of symlinking puts the copies there too, which on "
+            "a RAM-backed /tmp uses memory.")
+        self.output_temp_cb.toggled.connect(self._on_output_temp_toggled)
+        form.addRow(self.output_temp_cb)
 
         self.copy_instead_cb = QCheckBox("Copy files instead of symlinking")
         form.addRow(self.copy_instead_cb)
@@ -1306,6 +1325,10 @@ class LobbyWindow(QtWidgets.QMainWindow):
             self.path_edit.setText(path)
             self._on_identity_changed()
 
+    def _on_output_temp_toggled(self, checked):
+        self.output_path_edit.setEnabled(not checked)
+        self.output_browse_btn.setEnabled(not checked)
+
     def on_browse_output(self):
         path = QtWidgets.QFileDialog.getExistingDirectory(self, "Select output path")
         if path:
@@ -1363,9 +1386,11 @@ class LobbyWindow(QtWidgets.QMainWindow):
         path = os.path.abspath(os.path.expanduser(path))
 
         # Before the mosaic, not after it: on_stage1_finished needs it (BUGS 52).
-        if mode == MODE_CHAINED and not self.output_path_edit.text().strip():
+        if (mode == MODE_CHAINED and not self.output_temp_cb.isChecked()
+                and not self.output_path_edit.text().strip()):
             self.log("Chained mode needs an output path for the extracted positives "
-                     "-- set one, or switch the run mode to Mosaic only.")
+                     "-- set one, tick \"Use a temporary folder\", or switch the run "
+                     "mode to Mosaic only.")
             return
 
         if self._main_band_choice() == NO_MAIN_BAND and not self._checked_color_bands():
@@ -1418,6 +1443,7 @@ class LobbyWindow(QtWidgets.QMainWindow):
         self.log("Launching: " + shlex.join([sys.executable, *argv]))
         proc.start()
         self._launched_process = proc
+        return proc
 
     def _launch_stage1_chained(self, path, name, seed):
         ncols, nrows = self.ncols_spin.value(), self.nrows_spin.value()
@@ -1470,16 +1496,32 @@ class LobbyWindow(QtWidgets.QMainWindow):
                 self.log("Extraction cancelled -- no CSV selected.")
                 return
 
-        output_path = self.output_path_edit.text().strip()
-        if not output_path:
-            self.log("Please set an output path before running the chained workflow.")
-            return
-        output_path = os.path.abspath(os.path.expanduser(output_path))
+        temp = self.output_temp_cb.isChecked()
+        if temp:
+            output_path = paths.temp_output_dir(source_path, context.get('name'),
+                                                context.get('seed'))
+            if not self._temp_output_users.get(output_path):
+                try:
+                    paths.prepare_temp_output(output_path)
+                except OSError as e:
+                    self.log(f"Extraction not run: no temporary folder ({e}).")
+                    return
+            # else a viewer from an earlier Run is still open on it: extract in
+            # place rather than empty the folder out from under it.
+            self.log(f"Temporary output folder: {output_path}")
+        else:
+            output_path = self.output_path_edit.text().strip()
+            if not output_path:
+                self.log("Please set an output path before running the chained workflow.")
+                return
+            output_path = os.path.abspath(os.path.expanduser(output_path))
 
         positive_values = self._mosaic_positive_values()
 
         result = self._extract(csv_path, source_path, output_path, positive_values)
         if result is None:
+            if temp and not self._temp_output_users.get(output_path):
+                paths.remove_temp_output(output_path)
             return
 
         classifications_string = self.resolve_single_classifications_string(
@@ -1488,7 +1530,22 @@ class LobbyWindow(QtWidgets.QMainWindow):
         argv = build_single_argv(output_path, context.get('name'), context.get('seed'),
                                   classifications_string, classifications_dir,
                                   band_argv=self._band_argv())
-        self._launch_fire_and_forget(argv)
+        proc = self._launch_fire_and_forget(argv)
+        if temp:
+            self._temp_output_users[output_path] = self._temp_output_users.get(output_path, 0) + 1
+            proc.finished.connect(lambda *_: self._release_temp_output(output_path))
+
+    def _release_temp_output(self, path):
+        "A viewer on temporary folder `path` exited: delete it once none is left."
+        if path not in self._temp_output_users:
+            return      # closeEvent removed it already; the widgets may be gone
+        users = self._temp_output_users[path] - 1
+        if users > 0:
+            self._temp_output_users[path] = users
+            return
+        self._temp_output_users.pop(path, None)
+        paths.remove_temp_output(path)
+        self.log(f"Temporary output folder removed: {path}")
 
     def on_extract_only_clicked(self):
         csv_path, _ = QtWidgets.QFileDialog.getOpenFileName(
@@ -1533,6 +1590,8 @@ class LobbyWindow(QtWidgets.QMainWindow):
         c = self.config_dict
         self.path_edit.setText(c['data_path'])
         self.output_path_edit.setText(c['output_path'])
+        self.output_temp_cb.setChecked(bool(c['output_temp']))
+        self._on_output_temp_toggled(self.output_temp_cb.isChecked())
         self.classifications_edit.setText(c['classifications_path'])
         self.name_edit.setText(c['session_name'])
         self.seed_enabled_cb.setChecked(c['seed_enabled'])
@@ -1574,6 +1633,7 @@ class LobbyWindow(QtWidgets.QMainWindow):
         c = self.config_dict
         c['data_path'] = self.path_edit.text()
         c['output_path'] = self.output_path_edit.text()
+        c['output_temp'] = self.output_temp_cb.isChecked()
         c['classifications_path'] = self.classifications_edit.text()
         c['session_name'] = self.name_edit.text()
         c['seed_enabled'] = self.seed_enabled_cb.isChecked()
@@ -1612,7 +1672,7 @@ class LobbyWindow(QtWidgets.QMainWindow):
         empty -- for the classifications dir that means "the default"."""
         preset = self._preset_snapshot(include)
         for key in PRESET_OPTIONAL_GROUPS['paths']:
-            if preset.get(key):
+            if isinstance(preset.get(key), str) and preset[key]:  # not output_temp
                 preset[key] = os.path.abspath(os.path.expanduser(preset[key].strip()))
         return preset
 
@@ -1665,6 +1725,8 @@ class LobbyWindow(QtWidgets.QMainWindow):
         for key, edit in widgets.items():
             if key in values:
                 edit.setText(values[key] or '')
+        if 'output_temp' in values:
+            self.output_temp_cb.setChecked(bool(values['output_temp']))
         with QSignalBlocker(self.seed_enabled_cb), QSignalBlocker(self.seed_spin):
             if 'seed_enabled' in values:
                 self.seed_enabled_cb.setChecked(bool(values['seed_enabled']))
@@ -1724,6 +1786,12 @@ class LobbyWindow(QtWidgets.QMainWindow):
         if sid is not None and state.load_session_config(sid, self._classifications_dir()) is not None:
             self._save_session_record()
         self.save_dict()
+        # The viewers on these die with the lobby (QProcess kills its child when
+        # it is destroyed), so their folders go now rather than wait for a
+        # `finished` that may never be delivered.
+        for path in list(self._temp_output_users):
+            paths.remove_temp_output(path)
+        self._temp_output_users.clear()
         event.accept()
 
     # ------------------------------------------------- per-session record (BUGS.md 14)
@@ -1902,7 +1970,9 @@ def config_from_cli(args):
     if args.mode is not None:
         c['run_mode_index'] = MODE_NAMES[args.mode]
     if args.output is not None:
-        c['output_path'] = args.output
+        c['output_path'], c['output_temp'] = args.output, False
+    if args.temp_output:
+        c['output_temp'] = True
     if args.main_band is not None:
         # -b '' means no main band here too, as it does for the viewers.
         c['main_band'] = args.main_band.strip() or NO_MAIN_BAND
@@ -1990,8 +2060,13 @@ def run_headless(config, classifications_override=None, print_command_only=False
     mosaic_argv = build_mosaic_argv(path, name, seed, ncols, nrows, classifications_dir,
                                     printname=config['mosaic_printname'],
                                     band_argv=band_argv)
-    output_path = config['output_path']
-    output_path = os.path.abspath(os.path.expanduser(output_path)) if output_path else output_path
+    temp = bool(config.get('output_temp'))
+    if temp:
+        # Not for the `<path>` placeholder of a --print-command without a path.
+        output_path = paths.temp_output_dir(path, name, seed) if config['data_path'] else ''
+    else:
+        output_path = config['output_path']
+        output_path = os.path.abspath(os.path.expanduser(output_path)) if output_path else output_path
 
     if print_command_only:
         emit(mosaic_argv)
@@ -2000,7 +2075,8 @@ def run_headless(config, classifications_override=None, print_command_only=False
         return 0
 
     if not output_path:
-        log("Chained mode needs an output path -- pass --output or set 'output_path'.")
+        log("Chained mode needs an output path -- pass --output or --temp-output, "
+            "or set 'output_path'.")
         return 2
 
     code = run(mosaic_argv)
@@ -2018,17 +2094,29 @@ def run_headless(config, classifications_override=None, print_command_only=False
         return 3
     log(f"Auto-detected classification CSV: {csv_path}")
 
+    if temp:
+        try:
+            paths.prepare_temp_output(output_path)
+        except OSError as e:
+            log(f"Extraction not run: no temporary folder ({e}).")
+            return 2
+        log(f"Temporary output folder: {output_path}")
     try:
-        result = extraction.extract(
-            csv_path, path, output_path, mosaic_positive_values_from_config(config),
-            use_symlink=not config['copy_instead_of_symlink'], on_progress=log)
-    except ValueError as e:
-        log(f"Extraction not run: {e}")
-        return 2
-    log(f"Extraction complete. {result.summary()}")
+        try:
+            result = extraction.extract(
+                csv_path, path, output_path, mosaic_positive_values_from_config(config),
+                use_symlink=not config['copy_instead_of_symlink'], on_progress=log)
+        except ValueError as e:
+            log(f"Extraction not run: {e}")
+            return 2
+        log(f"Extraction complete. {result.summary()}")
 
-    return run(build_single_argv(output_path, name, seed, classifications_string,
-                                 classifications_dir, band_argv=band_argv))
+        return run(build_single_argv(output_path, name, seed, classifications_string,
+                                     classifications_dir, band_argv=band_argv))
+    finally:
+        if temp:
+            paths.remove_temp_output(output_path)
+            log(f"Temporary output folder removed: {output_path}")
 
 
 def _build_arg_parser():
@@ -2052,7 +2140,12 @@ def _build_arg_parser():
     g.add_argument("-m", "--mode", choices=sorted(MODE_NAMES),
                    help="mosaic only, 1-by-1 (single) only, or mosaic->1-by-1 chained.")
     g.add_argument("-p", "--path", help="Path to the images to inspect.")
-    g.add_argument("-o", "--output", help="Output path for chained-mode extraction.")
+    output_group = g.add_mutually_exclusive_group()
+    output_group.add_argument("-o", "--output", help="Output path for chained-mode extraction.")
+    output_group.add_argument("--temp-output", action="store_true",
+                              help="Chained mode extracts into a folder under the system "
+                                   f"temp dir ({paths.temp_output_root()}), one per session, "
+                                   "deleted when the 1-by-1 viewer exits.")
     g.add_argument("--classifications-dir", metavar="PATH",
                    help="Directory for the autosaved classification CSVs.")
     g.add_argument("-N", "--name", help="Session name.")
@@ -2088,7 +2181,7 @@ def main():
     headless = args.no_gui or args.print_command
     gave_override = any([
         args.mode is not None, args.path is not None, args.output is not None,
-        args.classifications_dir is not None,
+        args.temp_output, args.classifications_dir is not None,
         args.name is not None, args.seed is not None, args.no_seed,
         args.main_band is not None, args.color_bands is not None,
         args.rgb_composites is not None, args.classifications is not None,

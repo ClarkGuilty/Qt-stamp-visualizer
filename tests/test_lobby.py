@@ -286,6 +286,88 @@ def test_printed_command_runs_from_another_directory(tmpdir):
         assert done.returncode == 0 and '--path' in done.stdout, done.stderr
 
 
+# --- --temp-output -----------------------------------------------------------
+
+def _with_temp_root(tmpdir, body):
+    "Run `body()` with the system temp dir pointed at `tmpdir`."
+    saved = tempfile.tempdir
+    tempfile.tempdir = str(tmpdir)
+    try:
+        return body()
+    finally:
+        tempfile.tempdir = saved
+
+
+def test_temp_output_flag_and_output_flag(tmpdir):
+    config_path = os.path.join(tmpdir, 'config_lobby.json')
+    _write_config(config_path, output_path='/kept', output_temp=True)
+    c = lobby.config_from_cli(_parse(['--config', config_path, '--no-gui']))
+    assert c['output_temp'] is True
+    # An explicit path wins over a saved "temporary".
+    c = lobby.config_from_cli(_parse(['--config', config_path, '--no-gui', '-o', '/out']))
+    assert (c['output_path'], c['output_temp']) == ('/out', False)
+    _write_config(config_path, output_path='/kept')
+    c = lobby.config_from_cli(_parse(['--config', config_path, '--no-gui', '--temp-output']))
+    assert c['output_temp'] is True
+    try:
+        _parse(['--no-gui', '-o', '/out', '--temp-output'])
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError('-o and --temp-output were both accepted')
+
+
+def test_print_command_shows_the_sessions_temp_folder(tmpdir):
+    from qtstamp import paths
+    data = os.path.join(tmpdir, 'data')
+    config = dict(lobby.DEFAULT_CONFIG, data_path=data, session_name='run',
+                  run_mode_index=lobby.MODE_CHAINED, output_temp=True)
+    lines = []
+    assert lobby.run_headless(config, print_command_only=True, log=lines.append) == 0
+    assert paths.temp_output_dir(data, 'run', None) in lines[-1]
+    assert not os.path.exists(paths.temp_output_dir(data, 'run', None))
+
+
+def test_headless_chained_run_extracts_into_the_temp_folder_then_removes_it(tmpdir):
+    import types
+    from qtstamp import paths
+    from qtstamp.imaging import MOSAIC_CSV_PREFIX, classification_csv_base
+    data = os.path.join(tmpdir, 'data')
+    os.makedirs(os.path.join(data, 'I'))
+    for stem in ('lens', 'dud'):
+        open(os.path.join(data, 'I', stem + '.png'), 'wb').close()
+    cdir = os.path.join(tmpdir, 'Classifications')
+    os.makedirs(cdir)
+    config = dict(lobby.DEFAULT_CONFIG, data_path=data, session_name='run',
+                  classifications_path=cdir, run_mode_index=lobby.MODE_CHAINED,
+                  output_temp=True, main_band='I', color_bands=[], rgb_composites=[])
+    seen = []
+
+    def body():
+        out = paths.temp_output_dir(data, 'run', None)
+
+        def fake_run(cmd):
+            if 'mosaic' in cmd[1]:
+                csv = os.path.join(cdir, classification_csv_base(MOSAIC_CSV_PREFIX, 'run', 2) + '.csv')
+                with open(csv, 'w') as f:
+                    f.write('file_name,classification\nlens.png,1\ndud.png,0\n')
+            else:
+                assert out in cmd
+                seen.extend(sorted(os.listdir(os.path.join(out, 'I'))))
+            return types.SimpleNamespace(returncode=0)
+
+        saved = lobby.subprocess.run
+        lobby.subprocess.run = fake_run
+        try:
+            assert lobby.run_headless(config, log=lambda *_: None) == 0
+        finally:
+            lobby.subprocess.run = saved
+        assert seen == ['lens.png']
+        assert not os.path.exists(out)
+        assert sorted(os.listdir(os.path.join(data, 'I'))) == ['dud.png', 'lens.png']
+    _with_temp_root(tmpdir, body)
+
+
 if __name__ == '__main__':
     import inspect
     import tempfile

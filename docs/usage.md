@@ -103,7 +103,14 @@ In the window you can:
   hand, and mark which major classes count as positive for extraction. A subclass row
   picks its major(s) from a multi-select dropdown, so one subclass can be shared by
   several majors. They are offered in the order you tick them.
-* Pick an **output path** and whether extraction copies or symlinks files.
+* Pick an **output path** and whether extraction copies or symlinks files. Or tick
+  **Use a temporary folder instead**. Chained mode then extracts into a folder under the
+  system temp dir (`/tmp/qtstamp-<uid>/<data dir>-<hash>` on Linux). The folder is emptied
+  before each extraction and deleted when the 1-by-1 viewer closes, or when you close the
+  lobby. Each session (path, name, seed) has its own folder, so the viewer still resumes
+  where you left off. A crash leaves the folder to the OS: most Linux systems empty
+  `/tmp` at reboot. Copies made with *Copy files instead of symlinking* go there too,
+  which uses memory where `/tmp` is RAM-backed.
 * Use **Extract only…** to run just the CSV-to-extracted-subset step on its own, without
   launching either tool afterward.
 
@@ -175,6 +182,7 @@ Workflow overrides, valid only with `--no-gui` or `--print-command`:
 | `-m`, `--mode` | `mosaic`, `single`, or `chained`. |
 | `-p`, `--path` | Path to the images to inspect. |
 | `-o`, `--output` | Output path for chained-mode extraction. |
+| `--temp-output` | Extract into the session's temporary folder instead (see above), deleted when the 1-by-1 viewer exits. Not with `-o`. |
 | `-N`, `--name` | Session name. |
 | `-s`, `--seed` / `--no-seed` | Shuffle seed, or ignore any seed set in the config. |
 | `-b`, `--main-band` | Main / high-resolution band (e.g. `"VIS"`). |

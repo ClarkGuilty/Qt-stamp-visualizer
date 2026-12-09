@@ -100,8 +100,8 @@ my_stamps/
 ```
 
 Then open the lobby with `qtstamp-lobby`, point it at that directory, choose an output
-directory for the stamps you will select, give the session a name, and press **Run**.
-That is the whole setup. The lobby scans the directory and offers
+directory for the stamps you will select (or tick *Use a temporary folder*), give the
+session a name, and press **Run**. That is the whole setup. The lobby scans the directory and offers
 the bands it finds, so you pick the main band, the colour bands and the RGB composites from
 lists instead of typing them. The classification scheme is edited in a table, and the
 shipped presets for Euclid, Legacy Survey and PanSTARRS fill in a whole setup in one

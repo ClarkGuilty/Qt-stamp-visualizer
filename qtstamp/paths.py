@@ -13,8 +13,10 @@ this repo, so that `state.py` can import it without creating a cycle
 
 import argparse
 import atexit
+import hashlib
 import os
 import shutil
+import stat
 import sys
 import tempfile
 
@@ -274,6 +276,66 @@ def scratch_dir(cache_root):
     os.makedirs(path, exist_ok=True)
     atexit.register(shutil.rmtree, path, ignore_errors=True)
     return path
+
+
+def temp_output_root():
+    """The per-user directory under the system temp dir (`/tmp` on Linux,
+    `$TMPDIR` if set) that holds the lobby's temporary extraction outputs.
+    Per user, so that on a shared machine nobody else's run collides with it
+    or can plant files in it (see `prepare_temp_output`). Pure: creates nothing."""
+    try:
+        user = str(os.getuid())
+    except AttributeError:          # Windows: the temp dir is per-user already
+        user = 'user'
+    return os.path.join(tempfile.gettempdir(), f'qtstamp-{user}')
+
+
+def temp_output_dir(source_path, name, seed):
+    """Where a chained run on `source_path` extracts its positives when told to
+    use a temporary folder: `<temp_output_root>/<data dir name>-<hash>`.
+
+    The same session (path, name, seed) always gets the same folder, not a
+    fresh random one per run. The 1-by-1 viewer keys its resume position and
+    preferences on its data path, so a random path would start stage 2 over
+    on every run and leave a dead record in sessions.json each time. Pure:
+    creates nothing, so `--print-command` can show it."""
+    source_path = os.path.abspath(os.path.expanduser(source_path))
+    key = '\0'.join([source_path, name or '', '' if seed is None else str(seed)])
+    digest = hashlib.sha256(key.encode('utf-8')).hexdigest()[:12]
+    stem = os.path.basename(os.path.normpath(source_path)) or 'data'
+    return os.path.join(temp_output_root(), f'{stem}-{digest}')
+
+
+def prepare_temp_output(path):
+    """Create `path` (from `temp_output_dir`) empty, ready for an extraction.
+
+    Emptied first: extraction only adds files, so the leftovers of an earlier
+    run (one that crashed before cleaning up) would otherwise be shown again
+    even if they are no longer graded positive. The per-user root is created
+    0700 and, on POSIX, refused unless it is a real directory owned by this
+    user and closed to everyone else -- in a world-writable /tmp, anyone could
+    have created it first. Raises OSError when it is not usable."""
+    root = temp_output_root()
+    if os.path.dirname(path) != root:
+        raise ValueError(f"{path} is not a temporary output folder")
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    if hasattr(os, 'getuid'):
+        st = os.lstat(root)
+        if (not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid()
+                or st.st_mode & 0o077):
+            raise OSError(f"{root} is not a private directory owned by you; "
+                          "remove it or pick an output path.")
+    remove_temp_output(path)
+    os.mkdir(path)
+    return path
+
+
+def remove_temp_output(path):
+    """Delete a temporary output folder, and nothing that is not one. The
+    stamps in it are symlinks unless copying was asked for, and rmtree removes
+    a link, never what it points at."""
+    if os.path.dirname(path) == temp_output_root() and os.path.isdir(path):
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def _state_dir_arg(value):

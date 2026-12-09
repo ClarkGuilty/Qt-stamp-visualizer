@@ -516,6 +516,86 @@ def test_scratch_dir_sweeps_the_flat_layout(tmpdir):
     assert not os.path.exists(loose)
 
 
+# --- temporary extraction output --------------------------------------------
+
+def _with_temp_root(tmpdir, body):
+    "Run `body()` with the system temp dir pointed at `tmpdir`."
+    import tempfile
+    saved = tempfile.tempdir
+    tempfile.tempdir = str(tmpdir)
+    try:
+        return body()
+    finally:
+        tempfile.tempdir = saved
+
+
+def test_temp_output_dir_is_one_per_session_and_creates_nothing(tmpdir):
+    def body():
+        a = paths.temp_output_dir(join(tmpdir, 'Q1'), 'run', 7)
+        assert a == paths.temp_output_dir(join(tmpdir, 'Q1', ''), 'run', 7)
+        assert os.path.dirname(a) == paths.temp_output_root()
+        assert os.path.dirname(a).startswith(str(tmpdir))
+        assert os.path.basename(a).startswith('Q1-')
+        others = {paths.temp_output_dir(join(tmpdir, 'Q1'), 'other', 7),
+                  paths.temp_output_dir(join(tmpdir, 'Q1'), 'run', None),
+                  paths.temp_output_dir(join(tmpdir, 'Q2'), 'run', 7)}
+        assert a not in others and len(others) == 3
+        assert not os.path.exists(paths.temp_output_root())
+    _with_temp_root(tmpdir, body)
+
+
+def test_prepare_temp_output_empties_leftovers_in_a_private_root(tmpdir):
+    "A crashed run's stale positives must not be shown again."
+    def body():
+        out = paths.temp_output_dir(join(tmpdir, 'data'), '', None)
+        os.makedirs(join(out, 'VIS'))
+        open(join(out, 'VIS', 'stale.fits'), 'w').close()
+        os.chmod(paths.temp_output_root(), 0o700)
+        assert paths.prepare_temp_output(out) == out
+        assert os.listdir(out) == []
+        if hasattr(os, 'getuid'):
+            assert os.stat(paths.temp_output_root()).st_mode & 0o777 == 0o700
+    _with_temp_root(tmpdir, body)
+
+
+def test_prepare_temp_output_refuses_a_root_others_can_write(tmpdir):
+    if not hasattr(os, 'getuid'):
+        return
+    def body():
+        os.makedirs(paths.temp_output_root())
+        os.chmod(paths.temp_output_root(), 0o777)
+        out = paths.temp_output_dir(join(tmpdir, 'data'), '', None)
+        try:
+            paths.prepare_temp_output(out)
+        except OSError:
+            pass
+        else:
+            raise AssertionError('a world-writable root was accepted')
+        assert not os.path.exists(out)
+    _with_temp_root(tmpdir, body)
+
+
+def test_remove_temp_output_deletes_links_not_stamps_and_nothing_else(tmpdir):
+    def body():
+        stamp = join(tmpdir, 'stamp.fits')
+        open(stamp, 'w').close()
+        out = paths.prepare_temp_output(paths.temp_output_dir(join(tmpdir, 'data'), '', None))
+        os.symlink(stamp, join(out, 'stamp.fits'))
+        paths.remove_temp_output(out)
+        assert not os.path.exists(out) and os.path.exists(stamp)
+        elsewhere = join(tmpdir, 'mine')
+        os.makedirs(elsewhere)
+        paths.remove_temp_output(elsewhere)
+        assert os.path.isdir(elsewhere)
+        try:
+            paths.prepare_temp_output(elsewhere)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('prepared a folder outside the temp root')
+    _with_temp_root(tmpdir, body)
+
+
 class _MiniMonkeyPatch:
     "Just enough of pytest's monkeypatch fixture to run these tests without pytest."
 

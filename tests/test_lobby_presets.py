@@ -361,6 +361,109 @@ def test_old_preset_with_seed_keys_but_no_includes_leaves_the_seed_alone(tmpdir)
     w.close()
 
 
+# --- "Use a temporary folder" -------------------------------------------------
+
+def _with_temp_root(tmpdir, body):
+    "Run `body()` with the system temp dir pointed at `tmpdir`."
+    saved = tempfile.tempdir
+    tempfile.tempdir = os.path.join(str(tmpdir), 'systemp')
+    os.makedirs(tempfile.tempdir)
+    try:
+        return body()
+    finally:
+        tempfile.tempdir = saved
+
+
+class _FakeProc:
+    "What `_launch_fire_and_forget` returns, with a `finished` the test fires."
+
+    def __init__(self):
+        self.slots = []
+        self.finished = self
+
+    def connect(self, slot):
+        self.slots.append(slot)
+
+    def exit(self):
+        for slot in self.slots:
+            slot(0, None)
+
+
+def test_chained_run_with_a_temporary_folder_needs_no_output_path(tmpdir):
+    w = _lobby(tmpdir, _dataset(tmpdir, 'pngs', ['png']))
+    launched = []
+    w._launch_stage1_chained = lambda *args: launched.append(args)
+    w.log = lambda *_: None
+    w.output_path_edit.setText('')
+    w.output_temp_cb.setChecked(True)
+    assert not w.output_path_edit.isEnabled() and not w.output_browse_btn.isEnabled()
+    w.on_run_clicked()
+    assert len(launched) == 1
+    w.close()
+
+
+def test_stage_two_temp_folder_lives_as_long_as_its_viewers(tmpdir):
+    from qtstamp import paths
+    from qtstamp.imaging import MOSAIC_CSV_PREFIX, classification_csv_base
+
+    def body():
+        data = _dataset(tmpdir, 'A', ['I'])
+        w = _lobby(tmpdir, data)
+        cdir = os.path.join(tmpdir, 'Classifications')
+        os.makedirs(cdir, exist_ok=True)
+        with open(os.path.join(cdir, classification_csv_base(MOSAIC_CSV_PREFIX, '', 1)
+                               + '.csv'), 'w') as f:
+            f.write('file_name,classification\nobj.png,1\n')
+        w.output_temp_cb.setChecked(True)
+        w.log = lambda *_: None
+        procs, argvs = [], []
+
+        def launch(argv):
+            argvs.append(argv)
+            procs.append(_FakeProc())
+            return procs[-1]
+        w._launch_fire_and_forget = launch
+        out = paths.temp_output_dir(data, '', None)
+
+        def stage_two():
+            w._stage1_extraction_context = {
+                'source_path': data, 'name': '', 'seed': None, 'bands': ['I'],
+                'mef': False, 'classifications_dir': cdir}
+            w.on_stage1_finished(0, None)
+
+        stage_two()
+        assert out in argvs[-1]
+        assert os.listdir(os.path.join(out, 'I')) == ['obj.png']
+        stage_two()                             # a second viewer on the same session
+        procs[0].exit()
+        assert os.path.exists(os.path.join(out, 'I', 'obj.png'))
+        procs[1].exit()
+        assert not os.path.exists(out)
+        assert os.listdir(os.path.join(data, 'I')) == ['obj.png']
+
+        stage_two()                             # closing the lobby kills the viewer
+        assert os.path.isdir(out)
+        w.close()
+        assert not os.path.exists(out)
+    _with_temp_root(tmpdir, body)
+
+
+def test_temporary_folder_choice_is_remembered_and_travels_with_paths(tmpdir):
+    w = _lobby(tmpdir, _dataset(tmpdir, 'A', ['I']))
+    w.output_temp_cb.setChecked(True)
+    assert 'output_temp' not in _save_preset(w, 'plain')
+    with_paths = _save_preset(w, 'paths', include={'paths'})
+    assert with_paths['output_temp'] is True
+    w.close()                                   # saves the config
+    w = lobby.LobbyWindow(state_dir_override=os.path.join(tmpdir, 'state'))
+    assert w.output_temp_cb.isChecked() and not w.output_path_edit.isEnabled()
+    w.output_temp_cb.setChecked(False)
+    with _Alerts():
+        _pick_preset(w, 'paths', with_paths)
+    assert w.output_temp_cb.isChecked()
+    w.close()
+
+
 if __name__ == '__main__':
     import inspect
     import traceback

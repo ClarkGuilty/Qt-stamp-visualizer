@@ -8,6 +8,30 @@ into `ERO_edition_2026` (multiband FITS, on-the-fly VIS / H+Y+I / H+J+Y color co
 plus a round of new features and fixes on top. Multiband FITS is the baseline going
 forward, but PNG/JPG input works again — see "PNG/JPG input, detected per band" below.
 
+## New: a temporary folder for the extracted positives
+
+A fresh workspace has no output path, and chained mode refuses to run without one.
+Extraction options now has **Use a temporary folder instead** (`--temp-output`
+headless, `output_temp` in the config). Chained mode then extracts into
+`<system temp>/qtstamp-<uid>/<data dir>-<hash>`.
+- **One folder per session:** the folder depends on the data path, name and seed. A
+  random folder per run would restart the 1-by-1 viewer's resume position each time,
+  since the viewer keys it on its data path.
+- **Lifetime:** the folder is emptied before each extraction, so a crashed run's stale
+  positives never come back. It is deleted when the last 1-by-1 viewer on it exits, or
+  when the lobby closes (which kills that viewer). After a crash the OS cleans up:
+  `/tmp` is emptied at reboot on most Linux systems.
+- **Safety:** the per-user parent is created 0700 and refused unless it is a private
+  directory owned by you. Only folders directly under it are ever deleted, and deleting
+  removes the symlinks, never the stamps.
+- **Presets:** the choice travels with the *Include paths* group.
+
+Verified from a scratch directory: new tests in `test_paths`, `test_lobby` (headless
+run end to end, subprocesses stubbed) and `test_lobby_presets`. A real lobby on the
+public ERO stamps launched a real 1-by-1 viewer on the temporary folder: 3 positives
+linked in each of the 5 bands, the folder deleted when the viewer exited and again when
+the lobby was closed with a viewer open, and the stamps untouched.
+
 ## New: presets can include paths and seed, if you tick the box
 
 Presets still leave out the data, output and classifications paths and the seed by
