@@ -23,26 +23,25 @@ along, and deleting `.qtstamp/` resets that workspace and nothing else.
         └── temp/                       mosaic scratch renders
 ```
 
-**Reading falls back, writing does not.** A settings file is looked for in `.qtstamp/`
-first, then in the per-user config directory (`$XDG_CONFIG_HOME/qtstamp`,
-`~/Library/Application Support/qtstamp`, `%APPDATA%\qtstamp`), then in the defaults
-shipped with the tool. The first hit wins, so an existing per-user config from an older
-version still seeds a new working directory. But saving *only ever* writes to
-`.qtstamp/`: the copy further down the chain is left alone, because other working
-directories may be reading it too.
+**Nothing from other working directories.** A settings file is looked for in
+`.qtstamp/`, then in the defaults shipped with the tool, and saving *only ever* writes to
+`.qtstamp/`. The per-user config directory (`$XDG_CONFIG_HOME/qtstamp`,
+`~/Library/Application Support/qtstamp`, `%APPDATA%\qtstamp`) is neither read nor
+written unless you pass `--global`, so a fresh clone opened in a new directory starts
+from the defaults and remembers no other session.
 
 If `.qtstamp/` cannot be created — a read-only directory, say — the tools run normally
 and simply do not remember anything between runs. They will not fall back to writing
-somewhere you did not point them at. (Caches are the one exception: they fall back to the
-per-user cache directory, since a mosaic with nowhere to render its scratch tiles cannot
-run at all.)
+somewhere you did not point them at. (Caches are the one exception: they fall back to a
+temporary directory that lasts for that run only, since a mosaic with nowhere to render
+its scratch tiles cannot run at all.)
 
-To opt out of local-first, every tool takes:
+To opt out of local state, every tool takes:
 
 | Flag | Effect |
 | --- | --- |
 | `--state-dir PATH` | Use `PATH` instead of `./.qtstamp` — read *and* write. |
-| `--global` | Shorthand for `--state-dir <per-user config directory>`: settings shared by every working directory, the way versions before this one behaved. |
+| `--global` | Shorthand for `--state-dir <per-user config directory>`: settings, presets and caches shared by every run that also passes `--global`. |
 
 `QTSTAMP_STATE_DIR` does the same through the environment, and is how the lobby tells the
 viewers it launches to agree with it. The `Classifications/` directory is **not** part of
@@ -76,5 +75,5 @@ resumed; that suffix is no longer written, since parentheses need quoting in a s
 
 Upgrading from an older version: a `.config_lobby.json`, `.predefined_configs/`,
 `.preferences_*.json`, `Legacy_survey/`, `PanSTARRS/` or `.temp/` left in your working
-directory is moved into `.qtstamp/` on first run. Copies in the per-user directory are
-read but never moved, since other working directories may still be using them.
+directory is moved into `.qtstamp/` on first run. Settings an older version left in the
+per-user directory are used only by `--global` runs.

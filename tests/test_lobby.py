@@ -307,3 +307,43 @@ if __name__ == '__main__':
             traceback.print_exc()
     print(f"\n{len(tests) - failures}/{len(tests)} passed")
     sys.exit(1 if failures else 0)
+
+
+def test_fresh_workspace_takes_nothing_from_the_user_dir(tmpdir):
+    """A clone opened in a new directory remembers no other session: the per-user
+    dir's lobby config and presets are invisible without --global, and nothing
+    is moved into it from the checkout."""
+    from qtstamp import paths
+    user = os.path.join(tmpdir, 'user')
+    os.makedirs(os.path.join(user, '.predefined_configs'))
+    with open(os.path.join(user, lobby.LEGACY_LOBBY_CONFIG_NAME), 'w') as f:
+        json.dump({'data_path': '/somewhere/else', 'session_name': 'other'}, f)
+    with open(os.path.join(user, '.predefined_configs', 'theirs.json'), 'w') as f:
+        json.dump({'main_band': 'Y'}, f)
+    repo = os.path.join(tmpdir, 'repo')
+    os.makedirs(repo)
+    with open(os.path.join(repo, lobby.LEGACY_LOBBY_CONFIG_NAME), 'w') as f:
+        json.dump({'session_name': 'checkout'}, f)
+    workspace = os.path.join(tmpdir, 'workspace')
+    os.makedirs(workspace)
+    saved = os.getcwd(), os.environ.get('QTSTAMP_CONFIG_DIR'), lobby.REPO_ROOT
+    os.chdir(workspace)
+    os.environ['QTSTAMP_CONFIG_DIR'] = user
+    lobby.REPO_ROOT = repo
+    try:
+        before = sorted(os.listdir(user))
+        config_path, preset_dirs, _ = lobby.lobby_state()
+        assert lobby.load_config_dict() == lobby.DEFAULT_CONFIG
+        assert not any(paths.absolute(d).startswith(paths.absolute(user))
+                       for d in preset_dirs)
+        assert config_path.startswith(paths.absolute(workspace))
+        assert sorted(os.listdir(user)) == before
+        assert os.path.exists(os.path.join(repo, lobby.LEGACY_LOBBY_CONFIG_NAME))
+
+        # --global is the opt-in: then the per-user dir is the state dir.
+        assert lobby.load_config_dict(
+            state_dir_override=paths.user_config_dir())['session_name'] == 'other'
+    finally:
+        os.chdir(saved[0])
+        os.environ['QTSTAMP_CONFIG_DIR'] = saved[1]
+        lobby.REPO_ROOT = saved[2]

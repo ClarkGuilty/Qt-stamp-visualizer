@@ -11,10 +11,11 @@ Both viewers used to keep everything in a single config file per tool
 
 This module keeps them apart. Preferences live in one file per tool, in the
 workspace's own state dir (`paths.state_dir()`, `<CWD>/.qtstamp` by default),
-read through `paths.find_config` so a per-user or packaged copy can seed a
-fresh workspace, and written back only to the state dir. That is local-first on
-purpose (PLAN.md 2b-v): two datasets side by side get two sets of preferences,
-and copying a workspace takes its settings along. Session state
+read through `paths.find_config` (state dir, then the packaged defaults), and
+written back only to the state dir. That is local on purpose: two datasets side
+by side get two sets of preferences, copying a workspace takes its settings
+along, and nothing is read from the per-user dir unless `--global` makes it the
+state dir. Session state
 lives in a single `sessions.json` inside the *classifications directory* --
 the anchor every `--classifications-dir` run already resolves and creates --
 keyed by a short hash of the identity ``(tool, path, name, seed)``, with
@@ -64,9 +65,10 @@ MAX_SESSIONS = 50
 PREFERENCES_TEMPLATE = 'preferences_{tool}.json'
 LEGACY_PREFERENCES_TEMPLATE = '.preferences_{tool}.json'
 
-# Preferences are local-first (PLAN.md 2b-v, reversing 2b-iii): they are read
-# from the workspace's own state dir, then the per-user directory, then the
-# defaults shipped with the tool -- and written *only* to the state dir.
+# Preferences are local (PLAN.md 2b-v, reversing 2b-iii): they are read from
+# the workspace's own state dir, then the defaults shipped with the tool -- and
+# written *only* to the state dir. The per-user dir is the state dir under
+# `--global`, and otherwise never consulted.
 # `config_dir=None` means "the state dir for the current working directory";
 # every public function here takes it so the viewers can pass `--state-dir`
 # straight through. Session state is anchored to the classifications directory
@@ -102,10 +104,9 @@ def preferences_path(tool, config_dir=None):
 def find_preferences(tool, config_dir=None):
     """Where this tool's preferences are *read* from, or None if nowhere has them.
 
-    Searches state dir -> user config dir -> packaged defaults, so an existing
-    per-user file written before 2b-v still seeds a fresh workspace. It seeds
-    only: the next `save_preferences` lands in the state dir, and the file that
-    was read stays untouched, because it may be seeding other workspaces too.
+    Searches state dir -> packaged defaults. A packaged file only seeds: the
+    next `save_preferences` lands in the state dir and the shipped copy stays
+    untouched.
     """
     return paths.find_config(PREFERENCES_TEMPLATE.format(tool=tool), override=config_dir,
                              legacy=LEGACY_PREFERENCES_TEMPLATE.format(tool=tool))
@@ -434,9 +435,9 @@ def save_preferences(tool, preferences, config_dir=None):
 def reset_preferences(tool, config_dir=None):
     """Delete this tool's preferences file. True if there was one to delete.
 
-    Only the state dir's copy: a per-user or packaged file further along the
-    search path is not ours to remove, and after this the tool falls back to it
-    exactly as a fresh workspace would.
+    Only the state dir's copy: a packaged file further along the search path is
+    not ours to remove, and after this the tool falls back to it exactly as a
+    fresh workspace would.
     """
     path = preferences_path(tool, config_dir)
     if not os.path.exists(path):
@@ -457,9 +458,8 @@ def migrate_preferences_file(tool, legacy_dir=None, config_dir=None):
     itself (2b-v dropped the leading dot -- redundant inside an already-hidden
     directory, and setuptools skips dotfiles, which the packaged defaults need).
 
-    Deliberately does *not* migrate out of `paths.user_config_dir()`. That copy
-    is the fallback other workspaces read; moving it here would strand them.
-    Thin wrapper around `paths.migrate_once`, whose no-op-when-legacy-is-target
+    Never reads from `paths.user_config_dir()` unless that is the state dir
+    (`--global`): a local workspace takes nothing from it. Thin wrapper around `paths.migrate_once`, whose no-op-when-legacy-is-target
     guard covers the case where the state dir already is the legacy dir.
     """
     target = preferences_path(tool, config_dir)

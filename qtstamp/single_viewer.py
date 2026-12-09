@@ -144,11 +144,9 @@ def parse_args(argv=None):
 def survey_cache_paths(state_dir_override=None):
     "(Legacy Survey, PanSTARRS) cutout cache directories for this workspace."
     # Downloaded cutouts live with the workspace (2b-v), under the state dir's
-    # cache/. `paths.cache_dir` falls back to the per-user cache dir if the local
-    # one is unusable -- unlike settings, a cache has no user intent to respect and
-    # no fetch can succeed without somewhere to land. Cutouts already downloaded
-    # into the per-user dir by a 2b-iii-era run are not reused here: moving them
-    # would strand every other workspace that reads them, so they re-download.
+    # cache/. `paths.cache_dir` falls back to a temporary dir for this run if the
+    # local one is unusable -- unlike settings, a cache has no user intent to
+    # respect and no fetch can succeed without somewhere to land.
     cache = paths.cache_dir(override=state_dir_override)
     return os.path.join(cache, 'Legacy_survey'), os.path.join(cache, 'PanSTARRS')
 

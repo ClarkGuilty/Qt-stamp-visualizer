@@ -14,12 +14,9 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-# Since 2b-v, load_preferences reads along paths.config_search_path(), whose
-# middle entry is the *real* per-user config dir. Pin it somewhere that cannot
-# exist before importing anything, or a developer who has their own
-# preferences_single.json there sees this suite fail for reasons that have
-# nothing to do with the code. The few tests that exercise the fallback
-# deliberately point it at a tmpdir themselves (see `_env`).
+# The per-user config dir is never read without --global, but pin it somewhere
+# that cannot exist anyway, so no test can touch the real user profile. The few
+# tests that exercise it point it at a tmpdir themselves (see `_env`).
 os.environ['QTSTAMP_CONFIG_DIR'] = os.path.join(
     tempfile.gettempdir(), 'qtstamp-test-no-such-user-dir')
 os.environ.pop('QTSTAMP_STATE_DIR', None)
@@ -1013,14 +1010,10 @@ class _env:
                 os.environ[name] = old
 
 
-def test_preferences_fall_back_to_the_user_dir_but_save_lands_locally(tmpdir):
-    """The user dir *seeds* a fresh workspace; it never becomes the write target.
-
-    This is the whole shape of 2b-v: someone with preferences from a 2b-iii-era
-    run keeps them on first open, and the moment they change one, the change
-    belongs to this workspace alone -- the shared copy other workspaces read
-    must come back unmodified.
-    """
+def test_preferences_never_read_the_user_dir_without_global(tmpdir):
+    """A fresh workspace starts from the defaults, not from another workspace's
+    settings: the per-user dir is read only when `--global` makes it the state
+    dir, and then it is also where saves land."""
     user_dir = os.path.join(tmpdir, 'user')
     local = os.path.join(tmpdir, 'workspace', '.qtstamp')
     os.makedirs(user_dir)
@@ -1029,18 +1022,23 @@ def test_preferences_fall_back_to_the_user_dir_but_save_lands_locally(tmpdir):
         json.dump({'colormap': 'viridis', 'scale': 'log'}, f)
 
     with _env(QTSTAMP_CONFIG_DIR=user_dir, QTSTAMP_STATE_DIR=None):
-        assert state.load_preferences(SINGLE, DEFAULTS, config_dir=local)['colormap'] == 'viridis'
+        assert state.load_preferences(SINGLE, DEFAULTS, config_dir=local) == DEFAULTS
         assert state.save_preferences(SINGLE, dict(DEFAULTS, colormap='gray'),
                                       config_dir=local) is True
         assert os.path.exists(os.path.join(local, 'preferences_single.json'))
+
+        global_dir = paths.user_config_dir()
+        assert state.load_preferences(SINGLE, DEFAULTS,
+                                      config_dir=global_dir)['colormap'] == 'viridis'
+        assert state.save_preferences(SINGLE, dict(DEFAULTS, colormap='magma'),
+                                      config_dir=global_dir) is True
         assert state.load_preferences(SINGLE, DEFAULTS, config_dir=local)['colormap'] == 'gray'
 
     with open(user_file) as f:
-        assert json.load(f)['colormap'] == 'viridis'
+        assert json.load(f)['colormap'] == 'magma'
 
 
-def test_reset_preferences_removes_only_the_local_copy(tmpdir):
-    "After a reset the workspace falls back to the seed, exactly like a fresh one."
+def test_reset_preferences_returns_to_the_defaults_not_the_user_dir(tmpdir):
     user_dir = os.path.join(tmpdir, 'user')
     local = os.path.join(tmpdir, 'workspace', '.qtstamp')
     os.makedirs(user_dir)
@@ -1050,7 +1048,7 @@ def test_reset_preferences_removes_only_the_local_copy(tmpdir):
     with _env(QTSTAMP_CONFIG_DIR=user_dir, QTSTAMP_STATE_DIR=None):
         state.save_preferences(SINGLE, dict(DEFAULTS, colormap='gray'), config_dir=local)
         assert state.reset_preferences(SINGLE, config_dir=local) is True
-        assert state.load_preferences(SINGLE, DEFAULTS, config_dir=local)['colormap'] == 'viridis'
+        assert state.load_preferences(SINGLE, DEFAULTS, config_dir=local) == DEFAULTS
         assert os.path.exists(os.path.join(user_dir, 'preferences_single.json'))
 
 

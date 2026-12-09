@@ -55,9 +55,8 @@ def tool_argv(tool):
     return ["-m", f"qtstamp.{tool}"]
 
 LOBBY_CONFIG_NAME = "config_lobby.json"
-# 2b-iii's spelling. Never migrated out of the per-user config dir (other
-# workspaces read it), so it stays findable there forever; inside a state dir it
-# is migrated to the modern name on first run. See paths.find_config.
+# 2b-iii's spelling, still findable by paths.find_config; inside the state dir
+# it is migrated to the modern name on first run.
 LEGACY_LOBBY_CONFIG_NAME = ".config_lobby.json"
 
 # BUGS.md item 14: the lobby's own tool name in the shared sessions.json, and
@@ -82,11 +81,10 @@ PRESET_BAND_KEYS = ('main_band', 'color_bands', 'rgb_composites')
 def lobby_state(state_dir_override=None):
     """Resolve where the lobby's own config and presets live, and migrate once.
 
-    Local-first (PLAN.md 2b-v): `<CWD>/.qtstamp` unless `--state-dir`/`--global`
-    says otherwise. Returns `(config_path, preset_dirs, preset_write_dir)` --
-    `config_path` is where the config is *written*; reading goes through
-    `paths.find_config`, which also sees the per-user dir and the presets
-    shipped in `qtstamp/defaults/`.
+    Local: `<CWD>/.qtstamp` unless `--state-dir`/`--global` says otherwise.
+    Returns `(config_path, preset_dirs, preset_write_dir)` -- `config_path` is
+    where the config is *written*; reading goes through `paths.find_config`,
+    which also sees the presets shipped in `qtstamp/defaults/`.
 
     Called at startup rather than resolved at import, because the override
     comes from parsed args and because the CWD is only meaningful once the
@@ -98,23 +96,10 @@ def lobby_state(state_dir_override=None):
     # Within the state dir: 2b-iii's dotted spellings, renamed in place.
     paths.migrate_once(join(state, ".config_lobby.json"), join(state, LOBBY_CONFIG_NAME))
     paths.migrate_once(join(state, ".predefined_configs"), presets)
-    # From REPO_ROOT (where the old hardcoded constants always pointed): into the
-    # *per-user* dir, not this workspace's. There is only one REPO_ROOT copy but
-    # any number of workspaces, so moving it into whichever one happened to start
-    # the lobby first would take it away from all the others. The per-user dir is
-    # the one destination that stays on every workspace's search path, which
-    # makes this the single case where 2b-v writes outside the state dir -- it is
-    # a one-time rescue of a file that would otherwise become unreachable, not a
-    # settings write. Never migrated *out of* the per-user dir for the same
-    # reason: other workspaces are reading it.
-    user_dir = paths.user_config_dir()
-    paths.migrate_once(join(REPO_ROOT, ".config_lobby.json"),
-                       join(user_dir, LEGACY_LOBBY_CONFIG_NAME))
-    paths.migrate_once(join(REPO_ROOT, ".predefined_configs"),
-                       join(user_dir, ".predefined_configs"))
-    # Both spellings on every entry: the per-user dir still holds a 2b-iii
-    # `.predefined_configs/` that is never migrated out (other workspaces read
-    # it), so it has to stay listed. `presets/` first, so a modern preset
+    # Nothing is moved into the per-user dir any more (2b-v rescued REPO_ROOT's
+    # pre-2b-iii files there): a local run never writes outside its state dir.
+    # Both spellings on every entry: a `--global` state dir may still hold a
+    # 2b-iii `.predefined_configs/`. `presets/` first, so a modern preset
     # shadows a same-named legacy one rather than the other way round.
     preset_dirs = []
     for d in paths.config_search_path(override=state_dir_override):
@@ -187,7 +172,7 @@ def load_config_dict(path=None, state_dir_override=None):
     from the defaults). Returns a fresh, fully-owned dict -- safe to mutate.
 
     `path=None` means "wherever the search path finds one" -- the workspace's
-    state dir, then the per-user dir, then `qtstamp/defaults/`. Finding nothing
+    state dir, then `qtstamp/defaults/`. Finding nothing
     is normal for a fresh workspace and yields DEFAULT_CONFIG untouched.
     """
     if path is None:
@@ -1992,8 +1977,8 @@ def _build_arg_parser():
                         "(implies --no-gui; chained mode prints both stages).")
     p.add_argument("--config", default=None, metavar="PATH",
                    help="Lobby config JSON to read defaults from (default: the first "
-                        f"{LOBBY_CONFIG_NAME} found in the state dir, then the per-user "
-                        "config dir, then the defaults shipped with the tool).")
+                        f"{LOBBY_CONFIG_NAME} in the state dir, else the defaults "
+                        "shipped with the tool).")
     add_state_dir_args(p)
 
     g = p.add_argument_group("workflow overrides (with --no-gui / --print-command)")

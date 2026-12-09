@@ -364,8 +364,8 @@ class MosaicVisualizer(QtWidgets.QMainWindow):
         args = self.args
         # Scratch renders live with the workspace (2b-v), under the state dir's
         # cache/. `paths.cache_dir` has already made it and confirmed it is
-        # writable -- falling back to the per-user cache dir if not, since a
-        # mosaic with nowhere to render cannot run at all. `scratch_dir` then
+        # writable -- falling back to a temporary dir for this run if not, since
+        # a mosaic with nowhere to render cannot run at all. `scratch_dir` then
         # carves out a per-process subdirectory, so two mosaics sharing one
         # workspace no longer wipe each other's tiles.
         cache_root = paths.cache_dir(override=args.state_dir_override)

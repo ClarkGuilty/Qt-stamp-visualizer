@@ -8,6 +8,25 @@ into `ERO_edition_2026` (multiband FITS, on-the-fly VIS / H+Y+I / H+J+Y color co
 plus a round of new features and fixes on top. Multiband FITS is the baseline going
 forward, but PNG/JPG input works again — see "PNG/JPG input, detected per band" below.
 
+## Changed: state is fully local; only `--global` reads the per-user directory
+
+A fresh clone opened in a new directory used to inherit the per-user config directory
+(`~/.config/qtstamp` and its macOS/Windows equivalents), because "Local-first state"
+below kept it as a read-only fallback: the lobby came up with another session's data
+path, session name, bands and presets. Now `paths.config_search_path()` is just the
+state dir followed by `qtstamp/defaults/`. The per-user directory is read and written
+only when `--global` makes it the state dir. Two other leaks are closed as well:
+- The lobby no longer moves a pre-2b-iii `.config_lobby.json`/`.predefined_configs`
+  from the checkout into the per-user directory.
+- An unwritable workspace's cache falls back to a temporary directory that is
+  removed when the run ends, not `~/.cache/qtstamp`. `user_cache_dir()` is gone.
+
+Verified from a scratch directory, with a populated `~/.config/qtstamp` present:
+- The lobby window and `--print-command` both show `DEFAULT_CONFIG` and only the
+  shipped presets. With `--global` they show the per-user config and presets.
+- New tests: a fresh workspace takes nothing from the per-user directory, preferences
+  ignore it without `--global`, and the cache falls back to a temporary directory.
+
 ## Changed: every valid image is an object, and no band has to hold them all
 
 The viewers used to list the objects from the main band's directory alone. An object

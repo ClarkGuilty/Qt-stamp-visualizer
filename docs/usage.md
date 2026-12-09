@@ -120,9 +120,9 @@ runs. The mosaic prints the file name of every stamp you click there — untick
 
 The toolbar carries a **Preset** dropdown alongside **Save as…** and **Restore previous**.
 Presets are plain JSON files, one per name, created by **Save as…**. The dropdown lists
-three sources at once, most specific first: `.qtstamp/presets/` in your working directory,
-then the per-user config directory, then the presets shipped with the tool — so the
-dropdown is useful before you have saved anything. Four ship: three per-survey band
+two sources at once, most specific first: `.qtstamp/presets/` in your working directory
+(the per-user config directory instead, under `--global`), then the presets shipped with
+the tool — so the dropdown is useful before you have saved anything. Four ship: three per-survey band
 setups (Euclid ERO, Legacy Survey, PanSTARRS) and `ERO_edition_classic`, which
 reproduces the old `ERO_edition` scripts — VIS main band, Y/J/H colour bands, the
 H,Y,I and H,J,Y composites, a 5x8 mosaic with `Print name on click` off, and the

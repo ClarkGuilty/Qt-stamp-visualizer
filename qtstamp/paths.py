@@ -16,6 +16,7 @@ import atexit
 import os
 import shutil
 import sys
+import tempfile
 
 DEFAULT_CLASSIFICATIONS_DIRNAME = 'Classifications'
 RELATIVE = 'relative'
@@ -89,13 +90,13 @@ def _env_override(var):
 
 # --- the state directory ----------------------------------------------------
 #
-# Step 2b-v reverses part of 2b-iii. Config is *local first*: everything a
-# workspace persists lives in one directory, `<CWD>/.qtstamp`, so that copying
-# or deleting a workspace takes its settings with it and two datasets side by
-# side don't share one global blob. The per-user directories below are still
-# here, but demoted to a read-only fallback: they are consulted when the local
-# state dir has no answer, and are never written to unless the user explicitly
-# asks with `--state-dir`/`--global`.
+# State is *local*: everything a workspace persists lives in one directory,
+# `<CWD>/.qtstamp`, so that copying or deleting a workspace takes its settings
+# with it and two datasets side by side don't share one global blob. The
+# per-user directory (`user_config_dir`) is neither read nor written unless the
+# user asks for it with `--global` (or names it with `--state-dir`): a fresh
+# clone remembers nothing from other workspaces. 2b-v kept it as a read-only
+# fallback that seeded new workspaces; that leak was removed on 2026-12-08.
 #
 # The anchor is the CWD, deliberately *not* `--classifications-dir`. That flag
 # anchors dataset state (`sessions.json`, the CSVs) and 2b-i's copy-the-tree
@@ -143,31 +144,22 @@ def state_dir(anchor=None, override=None):
 def config_search_path(anchor=None, override=None):
     """Directories to look for a config file in, most specific first.
 
-    state dir -> per-user config dir -> packaged defaults. Deduplicated, since
-    `--global` (and `QTSTAMP_CONFIG_DIR` in tests) can make the first two the
-    same directory. Only the first entry is ever written to.
+    state dir -> packaged defaults. The per-user config dir is on it only when
+    it *is* the state dir (`--global`), never as a fallback: settings from other
+    workspaces must not seed this one. Only the first entry is ever written to.
     """
-    ordered = [state_dir(anchor, override), user_config_dir(), packaged_defaults_dir()]
-    seen, out = set(), []
-    for d in ordered:
-        if d not in seen:
-            seen.add(d)
-            out.append(d)
-    return out
+    return [state_dir(anchor, override), packaged_defaults_dir()]
 
 
 def find_config(relname, anchor=None, override=None, legacy=None):
     """Path of the first existing `relname` along the search path, or None.
 
     `legacy` is an older spelling of the same file, tried *within each
-    directory* right after `relname` -- not after the whole search path. That
-    ordering matters: a workspace's own legacy-named file has to beat a
-    modern-named one in the per-user fallback, or a user who has both would
-    silently start reading someone else's settings. It exists because 2b-iii
-    wrote `.preferences_mosaic.json`/`.config_lobby.json` into the per-user
-    directory and 2b-v dropped the leading dot; those files are never migrated
-    out of there (other workspaces still read them), so they have to stay
-    findable under their old names indefinitely.
+    directory* right after `relname` -- not after the whole search path, so a
+    workspace's own legacy-named file beats a modern-named packaged one. It
+    exists because 2b-iii wrote `.preferences_mosaic.json`/`.config_lobby.json`
+    into the per-user directory and 2b-v dropped the leading dot; a `--global`
+    run has to find those under their old names.
     """
     for d in config_search_path(anchor, override):
         for name in (relname, legacy):
@@ -203,11 +195,11 @@ def cache_dir(anchor=None, override=None):
 
     Local like everything else -- `<state dir>/cache` -- but with one
     deliberate exception to "local or nothing": if the local state dir is not
-    usable, this falls back to `user_cache_dir()` instead of giving up. A lost
-    preference costs the user a preference; a lost scratch directory costs them
-    a mosaic that cannot render at all. Caches are re-downloadable and carry no
-    user intent, so putting them somewhere else is a recoverable surprise in a
-    way that silently rewriting settings would not be.
+    usable, this falls back to a temporary directory for this run instead of
+    giving up. A lost preference costs the user a preference; a lost scratch
+    directory costs them a mosaic that cannot render at all. The fallback is
+    per-run and removed on exit, not a per-user cache, so nothing it holds
+    outlives the run or reaches another workspace.
     """
     if override is None:
         env = _env_override('QTSTAMP_CACHE_DIR')
@@ -216,7 +208,19 @@ def cache_dir(anchor=None, override=None):
     local = os.path.join(state_dir(anchor, override), CACHE_SUBDIR)
     if ensure_dir(local):
         return local
-    return user_cache_dir()
+    return _run_cache_dir()
+
+
+_run_cache = None
+
+
+def _run_cache_dir():
+    "One temporary cache dir per process, removed at exit (cache_dir's fallback)."
+    global _run_cache
+    if _run_cache is None or not os.path.isdir(_run_cache):
+        _run_cache = tempfile.mkdtemp(prefix='qtstamp-cache-')
+        atexit.register(shutil.rmtree, _run_cache, ignore_errors=True)
+    return _run_cache
 
 
 def _pid_alive(pid):
@@ -315,10 +319,9 @@ def resolve_state_dir_override(args):
 
 
 def user_config_dir():
-    """Per-user, per-machine config directory -- the *fallback* since 2b-v, read
-    when the local state dir has no answer and written only via `--global`.
-    QTSTAMP_CONFIG_DIR overrides it (used by tests to avoid touching the real
-    user profile)."""
+    """Per-user, per-machine config directory: the state dir under `--global`,
+    and otherwise never read or written. QTSTAMP_CONFIG_DIR overrides it (used
+    by tests to avoid touching the real user profile)."""
     override = _env_override('QTSTAMP_CONFIG_DIR')
     if override:
         return override
@@ -328,20 +331,6 @@ def user_config_dir():
         base = os.environ.get('APPDATA') or os.path.expanduser('~')
     else:
         base = os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config')
-    return os.path.join(base, 'qtstamp')
-
-
-def user_cache_dir():
-    "Same shape as user_config_dir, QTSTAMP_CACHE_DIR override, Caches/.cache branch."
-    override = _env_override('QTSTAMP_CACHE_DIR')
-    if override:
-        return override
-    if sys.platform == 'darwin':
-        base = os.path.expanduser('~/Library/Caches')
-    elif os.name == 'nt':
-        base = os.environ.get('LOCALAPPDATA') or os.path.expanduser('~')
-    else:
-        base = os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache')
     return os.path.join(base, 'qtstamp')
 
 

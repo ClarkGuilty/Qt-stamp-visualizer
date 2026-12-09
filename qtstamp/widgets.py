@@ -238,13 +238,13 @@ class PredefinedConfigBar(QtWidgets.QWidget):
     """Row of controls for saving/loading named presets of a tool's config dict.
 
     Presets are plain JSON files, one per name. `directories` is a search path,
-    most specific first -- the workspace's own state dir, then the per-user one,
-    then the presets shipped with the tool -- so a brand-new workspace is not
-    an empty dropdown. A name found early shadows the same name found later,
+    most specific first -- the workspace's own state dir, then the presets
+    shipped with the tool -- so a brand-new workspace is not an empty dropdown.
+    A name found early shadows the same name found later,
     which is what lets a user override a shipped preset by saving their own
     under its name. Saving always goes to `write_dir` (the first entry),
-    never back up the path: the later entries are shared by other workspaces,
-    or read-only inside site-packages.
+    never back up the path: the later entries ship with the tool, read-only
+    inside site-packages.
 
     Picking one from the dropdown immediately applies it via `apply_config`; the
     config active right before that (fetched via `get_config`) is kept in memory
@@ -355,7 +355,7 @@ class PredefinedConfigBar(QtWidgets.QWidget):
         existing = self._resolved().get(name)
         if existing is not None:
             # Shadowing a preset from further along the search path is not an
-            # overwrite -- the shipped or per-user file stays where it is -- so
+            # overwrite -- the shipped file stays where it is -- so
             # say which of the two is about to happen.
             question = (f"A preset named '{name}' already exists. Overwrite it?"
                         if paths.absolute(existing) == paths.absolute(path) else

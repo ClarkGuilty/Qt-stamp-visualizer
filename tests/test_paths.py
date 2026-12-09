@@ -109,7 +109,7 @@ def test_resolve_classifications_dir_absolute_argument_passes_through(tmpdir):
     assert paths.resolve_classifications_dir(target) == os.path.abspath(target)
 
 
-# --- user_config_dir / user_cache_dir --------------------------------------
+# --- user_config_dir -------------------------------------------------------
 
 def _clear_dir_env(monkeypatch):
     for var in ('QTSTAMP_CONFIG_DIR', 'QTSTAMP_CACHE_DIR', 'XDG_CONFIG_HOME',
@@ -129,14 +129,6 @@ def test_user_config_dir_env_override_wins_outright(tmpdir, monkeypatch):
     assert paths.user_config_dir() == paths.absolute(override)
 
 
-def test_user_cache_dir_env_override_wins_outright(tmpdir, monkeypatch):
-    _clear_dir_env(monkeypatch)
-    override = join(tmpdir, 'my-cache')
-    monkeypatch.setenv('QTSTAMP_CACHE_DIR', override)
-    monkeypatch.setenv('XDG_CACHE_HOME', join(tmpdir, 'not-this-one'))
-    monkeypatch.setattr(paths.sys, 'platform', 'linux')
-    monkeypatch.setattr(paths.os, 'name', 'posix')
-    assert paths.user_cache_dir() == paths.absolute(override)
 
 
 def test_user_config_dir_posix_uses_xdg_config_home(tmpdir, monkeypatch):
@@ -155,12 +147,6 @@ def test_user_config_dir_posix_falls_back_to_dot_config(monkeypatch):
         os.path.expanduser('~/.config'), 'qtstamp')
 
 
-def test_user_cache_dir_posix_uses_xdg_cache_home(tmpdir, monkeypatch):
-    _clear_dir_env(monkeypatch)
-    monkeypatch.setattr(paths.sys, 'platform', 'linux')
-    monkeypatch.setattr(paths.os, 'name', 'posix')
-    monkeypatch.setenv('XDG_CACHE_HOME', str(tmpdir))
-    assert paths.user_cache_dir() == join(tmpdir, 'qtstamp')
 
 
 def test_user_config_dir_macos_uses_application_support(monkeypatch):
@@ -171,12 +157,6 @@ def test_user_config_dir_macos_uses_application_support(monkeypatch):
         os.path.expanduser('~/Library/Application Support'), 'qtstamp')
 
 
-def test_user_cache_dir_macos_uses_caches(monkeypatch):
-    _clear_dir_env(monkeypatch)
-    monkeypatch.setattr(paths.sys, 'platform', 'darwin')
-    monkeypatch.setattr(paths.os, 'name', 'posix')
-    assert paths.user_cache_dir() == os.path.join(
-        os.path.expanduser('~/Library/Caches'), 'qtstamp')
 
 
 def test_user_config_dir_windows_uses_appdata(tmpdir, monkeypatch):
@@ -187,12 +167,6 @@ def test_user_config_dir_windows_uses_appdata(tmpdir, monkeypatch):
     assert paths.user_config_dir() == join(tmpdir, 'qtstamp')
 
 
-def test_user_cache_dir_windows_uses_localappdata(tmpdir, monkeypatch):
-    _clear_dir_env(monkeypatch)
-    monkeypatch.setattr(paths.sys, 'platform', 'win32')
-    monkeypatch.setattr(paths.os, 'name', 'nt')
-    monkeypatch.setenv('LOCALAPPDATA', str(tmpdir))
-    assert paths.user_cache_dir() == join(tmpdir, 'qtstamp')
 
 
 # --- migrate_once -----------------------------------------------------------
@@ -296,19 +270,19 @@ def test_state_dir_override_beats_the_env_which_beats_the_cwd(tmpdir, monkeypatc
         join(paths.absolute(tmpdir), 'explicit')
 
 
-def test_config_search_path_is_local_then_user_then_packaged(tmpdir, monkeypatch):
+def test_config_search_path_is_local_then_packaged_never_the_user_dir(tmpdir, monkeypatch):
+    "A fresh workspace must not be seeded by settings from other workspaces."
     _clear_state_env(monkeypatch)
     monkeypatch.chdir(tmpdir)
     monkeypatch.setenv('QTSTAMP_CONFIG_DIR', join(tmpdir, 'user'))
     assert paths.config_search_path() == [
         join(paths.absolute(tmpdir), paths.LOCAL_STATE_DIRNAME),
-        join(paths.absolute(tmpdir), 'user'),
         paths.packaged_defaults_dir(),
     ]
 
 
-def test_config_search_path_dedupes_when_global_makes_two_entries_equal(tmpdir, monkeypatch):
-    "--global passes user_config_dir() as the override; the path must not list it twice."
+def test_config_search_path_under_global_is_the_user_dir_then_packaged(tmpdir, monkeypatch):
+    "--global passes user_config_dir() as the override: the one way it is read."
     _clear_state_env(monkeypatch)
     monkeypatch.chdir(tmpdir)
     monkeypatch.setenv('QTSTAMP_CONFIG_DIR', join(tmpdir, 'user'))
@@ -316,7 +290,7 @@ def test_config_search_path_dedupes_when_global_makes_two_entries_equal(tmpdir, 
     assert search == [join(paths.absolute(tmpdir), 'user'), paths.packaged_defaults_dir()]
 
 
-def test_find_config_returns_the_first_hit_and_none_when_nowhere(tmpdir, monkeypatch):
+def test_find_config_ignores_the_user_dir_unless_global(tmpdir, monkeypatch):
     _clear_state_env(monkeypatch)
     monkeypatch.chdir(tmpdir)
     user = join(tmpdir, 'user')
@@ -326,7 +300,9 @@ def test_find_config_returns_the_first_hit_and_none_when_nowhere(tmpdir, monkeyp
     os.makedirs(user)
     with open(join(user, 'thing.json'), 'w') as f:
         f.write('{"where": "user"}')
-    assert paths.find_config('thing.json') == join(user, 'thing.json')
+    assert paths.find_config('thing.json') is None
+    assert paths.find_config('thing.json', override=paths.user_config_dir()) == \
+        join(paths.absolute(user), 'thing.json')
 
     local = paths.state_dir()
     os.makedirs(local)
@@ -401,22 +377,34 @@ def test_cache_dir_is_local_and_created(tmpdir, monkeypatch):
     assert os.path.isdir(expected)
 
 
-def test_cache_dir_falls_back_to_the_user_cache_dir_when_local_is_unwritable(tmpdir, monkeypatch):
+def test_cache_dir_falls_back_to_a_temp_dir_for_the_run_when_local_is_unwritable(
+        tmpdir, monkeypatch):
     """The one documented exception to local-or-nothing.
 
     Settings give up silently; a cache does not, because the mosaic has nowhere
     to render its scratch tiles and the run dies rather than losing a preference.
+    The fallback is a per-run temp dir, not a per-user cache another workspace
+    would see.
     """
     if os.geteuid() == 0:
         return
     _clear_state_env(monkeypatch)
+    monkeypatch.delenv('QTSTAMP_CACHE_DIR', raising=False)
+    monkeypatch.setenv('XDG_CACHE_HOME', join(tmpdir, 'xdg-cache'))
+    monkeypatch.setattr(paths.tempfile, 'tempdir', join(tmpdir, 'tmp'))
+    os.makedirs(join(tmpdir, 'tmp'))
+    monkeypatch.setattr(paths, '_run_cache', None)
     workspace = join(tmpdir, 'ro')
     os.makedirs(workspace)
     monkeypatch.chdir(workspace)
-    monkeypatch.setenv('QTSTAMP_CACHE_DIR', join(tmpdir, 'user-cache'))
     os.chmod(workspace, 0o500)
     try:
-        assert paths.cache_dir() == join(paths.absolute(tmpdir), 'user-cache')
+        fallback = paths.cache_dir()
+        assert os.path.dirname(fallback) == join(tmpdir, 'tmp')
+        assert os.path.basename(fallback).startswith('qtstamp-cache-')
+        assert os.path.isdir(fallback)
+        assert paths.cache_dir() == fallback        # one per run, not one per call
+        assert not os.path.exists(join(tmpdir, 'xdg-cache'))
     finally:
         os.chmod(workspace, 0o700)
 

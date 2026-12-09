@@ -108,10 +108,21 @@ shipped presets for Euclid, Legacy Survey and PanSTARRS fill in a whole setup in
 click. In the default run mode the lobby opens the mosaic first, and when you close it,
 it gathers the stamps you marked into the output directory and opens them in the 1-by-1
 viewer, so a full session needs no command line at all. Everything you set is remembered
-for next time, and each session keeps its own classification scheme, which the
-**Recent sessions** list brings back when you return to it.
+the next time you start the lobby from the same directory, and each session keeps its own
+classification scheme, which the **Recent sessions** list brings back when you return to it.
 
 ![The lobby with the shipped Euclid ERO preset: bands and RGB composites, mosaic and extraction options, the session, and a classification scheme with Arc and Ring as subclasses of Lens.](docs/img/lobby.png)
+
+### Settings and presets
+
+Each tool keeps its settings, presets and download caches in a `.qtstamp/` directory
+inside the directory you started it from, and writes the classification CSVs to
+`Classifications/` beside it. Starting the tools in a new directory gives you the shipped
+defaults and no memory of sessions you ran elsewhere, and deleting `.qtstamp/` resets that
+one directory. If you would rather have one set of settings and presets for all your
+work, start the tools with `--global`, which keeps them in your user configuration
+directory (`~/.config/qtstamp` on Linux) instead; runs started without it leave that
+directory alone.
 
 ### Running the viewers directly
 
