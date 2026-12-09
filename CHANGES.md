@@ -8,6 +8,25 @@ into `ERO_edition_2026` (multiband FITS, on-the-fly VIS / H+Y+I / H+J+Y color co
 plus a round of new features and fixes on top. Multiband FITS is the baseline going
 forward, but PNG/JPG input works again — see "PNG/JPG input, detected per band" below.
 
+## New: presets can include paths and seed, if you tick the box
+
+Presets still leave out the data, output and classifications paths and the seed by
+default (BUGS 16). **Save as…** now opens a small dialog with two checkboxes,
+*Include paths* and *Include seed*, both unchecked.
+- **Saving:** a preset saved with either box ticked lists the groups it carries under
+  `preset_includes` and stores the paths as absolute paths.
+- **Applying:** only listed groups are applied, so an old preset that has `seed_value`
+  but no `preset_includes` stays ignored, as before. Included paths and seed go through
+  the lobby's normal session change before the rest of the preset is applied. The old
+  dataset keeps its own record and the preset's bands are ticked against the new
+  dataset's scan, so neither symptom of BUGS 16 can come back.
+- **Restore previous** also puts the paths and seed back.
+- **Never saved:** session name and window layout.
+
+New tests cover the default and opt-in saves, a preset that switches datasets (A's
+record unchanged, B's bands ticked, Restore goes back to A), and an old preset's seed
+keys being ignored. The real dialog was driven headless from a scratch directory.
+
 ## Changed: state is fully local; only `--global` reads the per-user directory
 
 A fresh clone opened in a new directory used to inherit the per-user config directory

@@ -270,6 +270,97 @@ def test_a_flat_directory_of_images_is_one_band(tmpdir):
     w.close()
 
 
+def _save_preset(w, name, include=()):
+    "Clicks Save as... with `name` typed and the `include` boxes ticked; returns the file."
+    w.preset_bar._ask_preset_name = lambda: (name, frozenset(include))
+    w.preset_bar._on_save_clicked()
+    with open(os.path.join(w.preset_write_dir, f'{name}.json')) as f:
+        return json.load(f)
+
+
+def test_save_as_leaves_out_seed_and_paths_by_default(tmpdir):
+    w = _lobby(tmpdir, _dataset(tmpdir, 'A', ['I']))
+    w.seed_enabled_cb.setChecked(True)
+    w.seed_spin.setValue(42)
+    w.output_path_edit.setText(os.path.join(tmpdir, 'out'))
+    saved = _save_preset(w, 'plain')
+    assert not (lobby.PRESET_LOCAL_KEYS & set(saved))
+    assert lobby.PRESET_INCLUDES_KEY not in saved
+    assert 'scheme_rows' in saved
+    w.close()
+
+
+def test_save_as_can_include_seed_and_paths_and_stores_paths_absolute(tmpdir):
+    a = _dataset(tmpdir, 'A', ['I'])
+    w = _lobby(tmpdir, a)
+    w.seed_enabled_cb.setChecked(True)
+    w.seed_spin.setValue(42)
+    cwd = os.getcwd()
+    os.chdir(tmpdir)
+    try:
+        w.output_path_edit.setText('out')          # relative: stored absolute
+        seed_only = _save_preset(w, 'seed', include={'seed'})
+        both = _save_preset(w, 'both', include={'seed', 'paths'})
+    finally:
+        os.chdir(cwd)
+    assert seed_only[lobby.PRESET_INCLUDES_KEY] == ['seed']
+    assert (seed_only['seed_enabled'], seed_only['seed_value']) == (True, 42)
+    assert 'data_path' not in seed_only
+    assert both[lobby.PRESET_INCLUDES_KEY] == ['paths', 'seed']
+    assert both['data_path'] == os.path.abspath(a)
+    assert both['output_path'] == os.path.join(os.path.abspath(tmpdir), 'out')
+    assert 'session_name' not in both and 'dock_state' not in both
+    w.close()
+
+
+def test_preset_with_included_paths_switches_dataset_without_item_16(tmpdir):
+    """An opted-in data path goes through the identity change: A keeps its own
+    record, B's bands are ticked against B's scan, and Restore goes back to A."""
+    a = _dataset(tmpdir, 'A', ['I', 'J'])
+    b = _dataset(tmpdir, 'B', ['J', 'Y', 'H'])
+    w = _lobby(tmpdir, a)
+    w._populate_color_bands_list(w.available_bands, {'I'})
+    a_id = w._session_id()
+    w._save_session_record()
+
+    with _Alerts() as alerts:
+        _pick_preset(w, 'to_b', {lobby.PRESET_INCLUDES_KEY: ['paths', 'seed'],
+                                 'data_path': b, 'output_path': os.path.join(tmpdir, 'out'),
+                                 'classifications_path': os.path.join(tmpdir, 'Classifications'),
+                                 'seed_enabled': True, 'seed_value': 7,
+                                 'main_band': 'J', 'color_bands': ['Y', 'H'],
+                                 'rgb_composites': []})
+    assert w.path_edit.text() == b
+    assert w.output_path_edit.text() == os.path.join(tmpdir, 'out')
+    assert w._current_seed() == 7
+    assert w._applied_identity == w._identity_tuple()
+    assert w.available_bands == ['H', 'J', 'Y']
+    assert w._checked_color_bands() == ['H', 'Y']
+    assert alerts.calls == []
+    assert 'Preset keys ignored' not in w.log_view.toPlainText()
+    w._on_identity_changed()       # a focus-out must not write B's setup into A's record
+    assert state.load_session_config(a_id, w._classifications_dir())['color_bands'] == ['I']
+
+    with _Alerts():
+        w.preset_bar._on_restore_clicked()
+    assert w.path_edit.text() == a
+    assert w._current_seed() is None
+    assert w._checked_color_bands() == ['I']
+    w.close()
+
+
+def test_old_preset_with_seed_keys_but_no_includes_leaves_the_seed_alone(tmpdir):
+    "Presets saved before item 16 carry seed_enabled/seed_value; they stay ignored."
+    w = _lobby(tmpdir, _dataset(tmpdir, 'A', ['I']))
+    w.seed_enabled_cb.setChecked(True)
+    w.seed_spin.setValue(5)
+    with _Alerts():
+        _pick_preset(w, 'old', {'seed_enabled': False, 'seed_value': 0, 'mosaic_ncols': 3})
+    assert w._current_seed() == 5
+    assert w.ncols_spin.value() == 3
+    w.close()
+
+
 if __name__ == '__main__':
     import inspect
     import traceback

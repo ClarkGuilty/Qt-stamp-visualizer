@@ -20,7 +20,7 @@ from os.path import join
 
 import pandas as pd
 from PySide6 import QtWidgets
-from PySide6.QtCore import QByteArray, QProcess, QProcessEnvironment, Qt, Signal
+from PySide6.QtCore import QByteArray, QProcess, QProcessEnvironment, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QCheckBox, QComboBox
 
@@ -68,14 +68,33 @@ SESSION_TOOL = 'lobby'
 SESSION_CONFIG_KEYS = ('scheme_rows', 'main_band', 'color_bands', 'rgb_composites',
                        'mosaic_ncols', 'mosaic_nrows')
 
-# Keys a preset never saves or applies (BUGS.md item 16). A preset is the
-# scheme, band setup, mosaic layout and run options -- portable between
+# Keys a preset does not save or apply by default (BUGS.md item 16). A preset is
+# the scheme, band setup, mosaic layout and run options -- portable between
 # datasets. Where data is read from and written to, and which session this is,
-# stay local: a preset that moved the data path left the band checklist and the
-# session identity describing the old dataset. `dock_state` is window layout.
+# stay local. `dock_state` is window layout.
 PRESET_LOCAL_KEYS = frozenset({'data_path', 'output_path', 'classifications_path',
                                'session_name', 'seed_enabled', 'seed_value', 'dock_state'})
 PRESET_BAND_KEYS = ('main_band', 'color_bands', 'rgb_composites')
+# The local keys a preset may carry after all, when "Save as..." is told to
+# include them. A preset saved that way lists the groups under
+# PRESET_INCLUDES_KEY, and only listed groups are applied: a preset from before
+# item 16 still carries `seed_value` and the paths, and those stay ignored.
+# Session name and dock state are never included.
+PRESET_OPTIONAL_GROUPS = {
+    'paths': ('data_path', 'output_path', 'classifications_path'),
+    'seed': ('seed_enabled', 'seed_value'),
+}
+PRESET_SAVE_OPTIONS = (('paths', "Include paths (data, output, classifications)"),
+                       ('seed', "Include seed"))
+PRESET_INCLUDES_KEY = 'preset_includes'
+
+
+def preset_included_keys(preset):
+    "The local keys `preset` opted into carrying (see PRESET_OPTIONAL_GROUPS)."
+    groups = preset.get(PRESET_INCLUDES_KEY) or ()
+    if not isinstance(groups, (list, tuple)):
+        return frozenset()
+    return frozenset(k for g in groups for k in PRESET_OPTIONAL_GROUPS.get(g, ()))
 
 
 def lobby_state(state_dir_override=None):
@@ -648,8 +667,10 @@ class LobbyWindow(QtWidgets.QMainWindow):
         action_bar.addWidget(self.stage_status_label, stretch=1)
         self.preset_bar = PredefinedConfigBar(
             self.preset_dirs, self.preset_write_dir,
-            self._preset_snapshot, self._apply_preset,
-            restore_config=lambda c: self._apply_preset(c, warn=False))
+            self._preset_for_file, self._apply_preset,
+            restore_config=lambda c: self._apply_preset(c, warn=False),
+            save_options=PRESET_SAVE_OPTIONS,
+            snapshot_config=lambda: self._preset_snapshot(PRESET_OPTIONAL_GROUPS))
         action_bar.addWidget(self.preset_bar)
         toolbar.addWidget(action_bar_widget)
         self.addToolBar(Qt.TopToolBarArea, toolbar)
@@ -1571,27 +1592,56 @@ class LobbyWindow(QtWidgets.QMainWindow):
         c['rgb_composites'] = [list(triple) for triple in self._composite_rows()]
         c['dock_state'] = bytes(self.saveState().toBase64()).decode('ascii')
 
-    def _preset_snapshot(self):
-        "Current widget state minus PRESET_LOCAL_KEYS, suitable for saving/comparing as a preset."
+    def _preset_snapshot(self, include=()):
+        """Current widget state minus PRESET_LOCAL_KEYS, plus the optional groups
+        named in `include` (keys of PRESET_OPTIONAL_GROUPS), listed under
+        PRESET_INCLUDES_KEY so `_apply_preset` knows to apply them."""
         self._sync_widgets_to_config()
-        return {k: v for k, v in self.config_dict.items() if k not in PRESET_LOCAL_KEYS}
+        groups = sorted(g for g in include if g in PRESET_OPTIONAL_GROUPS)
+        keep = {k for g in groups for k in PRESET_OPTIONAL_GROUPS[g]}
+        snapshot = {k: v for k, v in self.config_dict.items()
+                    if k not in PRESET_LOCAL_KEYS or k in keep}
+        if groups:
+            snapshot[PRESET_INCLUDES_KEY] = groups
+        return snapshot
+
+    def _preset_for_file(self, include=()):
+        """`_preset_snapshot` as written to a preset file: included paths are made
+        absolute, since the preset may be applied from another directory (a
+        `--global` state dir is shared by all of them). An empty field stays
+        empty -- for the classifications dir that means "the default"."""
+        preset = self._preset_snapshot(include)
+        for key in PRESET_OPTIONAL_GROUPS['paths']:
+            if preset.get(key):
+                preset[key] = os.path.abspath(os.path.expanduser(preset[key].strip()))
+        return preset
 
     def _apply_preset(self, preset, warn=True):
         """Applies a preset (or a snapshot from _preset_snapshot) on top of the current config.
 
-        PRESET_LOCAL_KEYS are ignored even when an older saved preset carries
-        them, so the data path and session identity never move and nothing
-        here needs `_on_identity_changed`'s save-then-rescan-then-restore.
-        The current path is always rescanned and only the bands found there
-        are shown; with `warn`, a mismatch between the preset's band setup and
-        those bands is raised as an alert. "Restore previous" passes
+        PRESET_LOCAL_KEYS are ignored unless the preset opted into them
+        (`preset_included_keys`); an older preset that merely carries them is
+        logged and otherwise left alone. Included paths and seed are applied
+        *first*, through `_on_identity_changed`'s save-then-rescan-then-restore,
+        so the outgoing session keeps its own record and the preset's bands are
+        then ticked against the new path's scan -- the two failures of BUGS.md
+        item 16. The current path is always rescanned and only the bands found
+        there are shown; with `warn`, a mismatch between the preset's band
+        setup and those bands is raised as an alert. "Restore previous" passes
         warn=False -- it puts back what the user already had.
         """
         self._sync_widgets_to_config()  # the local keys below are kept from the widgets
-        ignored = sorted(k for k in PRESET_LOCAL_KEYS - {'dock_state'} if k in preset)
+        included = preset_included_keys(preset) & set(preset)
+        if included:
+            self._apply_identity_keys({k: preset[k] for k in included})
+            self._sync_widgets_to_config()
+        ignored = sorted(k for k in PRESET_LOCAL_KEYS - {'dock_state'} - included
+                         if k in preset)
         merged = dict(self.defaults)
         merged.update(self.config_dict)
-        merged.update({k: v for k, v in preset.items() if k not in PRESET_LOCAL_KEYS})
+        merged.update({k: v for k, v in preset.items()
+                       if (k not in PRESET_LOCAL_KEYS or k in included)
+                       and k != PRESET_INCLUDES_KEY})
         self.config_dict = merged
         self._apply_config_to_widgets()
         self.on_mode_changed()
@@ -1601,10 +1651,27 @@ class LobbyWindow(QtWidgets.QMainWindow):
         self.color_bands_list.clear()
         self._rescan_bands()
         if ignored:
-            self.log(f"Preset keys ignored -- a preset never changes paths or the session: "
+            self.log(f"Preset keys ignored -- this preset was not saved with them included: "
                      f"{', '.join(ignored)}")
         if warn and any(k in preset for k in PRESET_BAND_KEYS):
             self._warn_preset_band_mismatch(merged)
+
+    def _apply_identity_keys(self, values):
+        """Puts a preset's included paths and seed into their widgets, then lets
+        `_on_identity_changed` react once to the whole change. Signals are
+        blocked while setting, so it does not run on a half-set identity."""
+        widgets = {'data_path': self.path_edit, 'output_path': self.output_path_edit,
+                   'classifications_path': self.classifications_edit}
+        for key, edit in widgets.items():
+            if key in values:
+                edit.setText(values[key] or '')
+        with QSignalBlocker(self.seed_enabled_cb), QSignalBlocker(self.seed_spin):
+            if 'seed_enabled' in values:
+                self.seed_enabled_cb.setChecked(bool(values['seed_enabled']))
+            if 'seed_value' in values:
+                self.seed_spin.setValue(int(values['seed_value']))
+        self.seed_spin.setEnabled(self.seed_enabled_cb.isChecked())
+        self._on_identity_changed()
 
     def _warn_preset_band_mismatch(self, config):
         """Alerts when the preset's band setup and the bands under the current path

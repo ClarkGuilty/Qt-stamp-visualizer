@@ -135,10 +135,14 @@ shadows it locally rather than overwriting it. Picking one from the dropdown app
 it immediately, and **Restore previous** undoes the swap.
 
 A preset holds the classification scheme, the band setup, the mosaic layout and the
-run options. It never holds the data path, the output or classifications paths, the
-session name or the seed, so loading one never changes which dataset or session you
-are on. An older preset that still has those keys loads, and the Log lists them as
-ignored. Loading a preset always rescans the current data path and shows only the
+run options. By default it holds neither the paths (data, output, classifications) nor
+the seed, so loading it doesn't change which dataset or session you are on. **Save as…**
+has a checkbox for each, both unchecked. A preset saved with paths stores them as
+absolute paths. Loading a preset with paths or seed switches the lobby to that dataset
+or seed just as typing them in would, then applies the rest of the preset on top. The
+session name and window layout are never saved in a preset. An older preset that has
+those keys but wasn't saved with the checkboxes still loads, and the Log lists the
+keys as ignored. Loading a preset always rescans the current data path and shows only the
 bands found there. If the preset uses bands that aren't there, or there are bands the
 preset doesn't use, a warning lists both.
 

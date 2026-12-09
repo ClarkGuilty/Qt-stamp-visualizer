@@ -234,6 +234,37 @@ def _sanitize_preset_name(name):
     return re.sub(r'[\\/]+', '_', name.strip())
 
 
+class SavePresetDialog(QtWidgets.QDialog):
+    """Asks for a preset name, plus one checkbox per optional group of keys.
+
+    `options` is `[(key, label), ...]`; every box starts unchecked, so a preset
+    holds only the portable part of the config unless the user asks for more.
+    """
+
+    def __init__(self, options=(), parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Save preset")
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.addWidget(QtWidgets.QLabel("Preset name:"))
+        self.name_edit = QtWidgets.QLineEdit()
+        layout.addWidget(self.name_edit)
+        self.option_boxes = {}
+        for key, label in options:
+            box = QtWidgets.QCheckBox(label)
+            layout.addWidget(box)
+            self.option_boxes[key] = box
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def chosen(self):
+        "`(name, frozenset of checked option keys)`."
+        return (self.name_edit.text(),
+                frozenset(k for k, box in self.option_boxes.items() if box.isChecked()))
+
+
 class PredefinedConfigBar(QtWidgets.QWidget):
     """Row of controls for saving/loading named presets of a tool's config dict.
 
@@ -246,23 +277,31 @@ class PredefinedConfigBar(QtWidgets.QWidget):
     never back up the path: the later entries ship with the tool, read-only
     inside site-packages.
 
+    "Save as..." offers one checkbox per `save_options` entry (`(key, label)`),
+    all unchecked, and saves `get_config(include=<checked keys>)`.
+
     Picking one from the dropdown immediately applies it via `apply_config`; the
-    config active right before that (fetched via `get_config`) is kept in memory
-    so "Restore previous" can undo the swap without needing its own saved file.
-    Restoring goes through `restore_config` when given, else `apply_config` --
-    the lobby uses it to skip the warnings it raises for a preset.
+    config active right before that (`snapshot_config()`, by default
+    `get_config` with every option included) is kept in memory so "Restore
+    previous" can undo the swap without needing its own saved file -- including
+    the optional keys, since the preset may have changed them. Restoring goes
+    through `restore_config` when given, else `apply_config` -- the lobby uses
+    it to skip the warnings it raises for a preset.
     """
 
     PLACEHOLDER = "(current, unsaved)"
 
     def __init__(self, directories, write_dir, get_config, apply_config, parent=None,
-                 restore_config=None):
+                 restore_config=None, save_options=(), snapshot_config=None):
         super().__init__(parent)
         self.directories = list(directories)
         self.write_dir = write_dir
         self.get_config = get_config
         self.apply_config = apply_config
         self.restore_config = restore_config or apply_config
+        self.save_options = tuple(save_options)
+        every_option = frozenset(k for k, _ in self.save_options)
+        self.snapshot_config = snapshot_config or (lambda: get_config(include=every_option))
         self._pre_snapshot = None
 
         layout = QtWidgets.QHBoxLayout(self)
@@ -329,7 +368,7 @@ class PredefinedConfigBar(QtWidgets.QWidget):
             QtWidgets.QMessageBox.warning(self, "Load preset failed", f"Could not load '{name}':\n{exc}")
             self.refresh()
             return
-        self._pre_snapshot = copy.deepcopy(self.get_config())
+        self._pre_snapshot = copy.deepcopy(self.snapshot_config())
         self.restore_btn.setEnabled(True)
         self.apply_config(preset)
 
@@ -343,10 +382,18 @@ class PredefinedConfigBar(QtWidgets.QWidget):
         self.combo.setCurrentText(self.PLACEHOLDER)
         self.combo.blockSignals(False)
 
+    def _ask_preset_name(self):
+        "`(name, included option keys)`, or None if cancelled. A seam for tests."
+        dialog = SavePresetDialog(self.save_options, parent=self)
+        if dialog.exec() != QtWidgets.QDialog.Accepted:
+            return None
+        return dialog.chosen()
+
     def _on_save_clicked(self):
-        name, ok = QtWidgets.QInputDialog.getText(self, "Save preset", "Preset name:")
-        if not ok:
+        answer = self._ask_preset_name()
+        if answer is None:
             return
+        name, include = answer
         name = _sanitize_preset_name(name)
         if not name:
             QtWidgets.QMessageBox.warning(self, "Save preset failed", "Preset name can't be empty.")
@@ -370,7 +417,7 @@ class PredefinedConfigBar(QtWidgets.QWidget):
             if not paths.ensure_dir(self.write_dir):
                 raise OSError(f"{self.write_dir} is not writable")
             with open(path, 'w') as f:
-                json.dump(self.get_config(), f, ensure_ascii=False, indent=4)
+                json.dump(self.get_config(include=include), f, ensure_ascii=False, indent=4)
         except OSError as exc:
             QtWidgets.QMessageBox.warning(self, "Save preset failed",
                                           f"Could not save '{name}':\n{exc}")

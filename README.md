@@ -124,6 +124,13 @@ work, start the tools with `--global`, which keeps them in your user configurati
 directory (`~/.config/qtstamp` on Linux) instead; runs started without it leave that
 directory alone.
 
+A preset saved from the lobby with **Save as…** holds the classification scheme, the band
+setup, the mosaic layout and the run options, which makes it reusable on any dataset. The
+data, output and classifications paths and the seed are left out unless you tick the
+matching boxes in the save dialog; a preset saved with them switches the lobby to that
+dataset and seed when you load it. The details are in [settings.md](docs/settings.md)
+and in the [Presets](docs/usage.md#presets) section of the usage guide.
+
 ### Running the viewers directly
 
 For scripting, or once you know the flags you want, the viewers also run on their own.
